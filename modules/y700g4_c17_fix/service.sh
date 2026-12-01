@@ -3,7 +3,7 @@
 # 注意：KernelSU 用自带 busybox 跑本脚本，busybox 的 ip 没有 monitor，所以 IPv6 部分固定用 /system/bin/ip
 MODDIR=${0%/*}
 export PATH="/data/adb/ksu/bin:/data/adb/ap/bin:/data/adb/magisk:$PATH"
-VRR=1; LAUNCHER_FIX=1; PORT_IND_DOWN_DP=10; IPV6_FIX=1; SHOW_REFRESH=0; DENSITY=420; VOLUME_MARGIN_DP=4; VOLUME_UP_DP=148; LABEL_SP_LAND=10; LITTLECORE=1; NET_TUNE=1; CNSS_DIAG_OFF=1
+VRR=1; LAUNCHER_FIX=1; PORT_IND_DOWN_DP=10; IPV6_FIX=1; SHOW_REFRESH=0; DENSITY=420; VOLUME_RIGHT=1; VOLUME_MARGIN_DP=4; VOLUME_UP_DP=0; LABEL_SP_LAND=10; LITTLECORE=1; HIDE_MOUNTS=1; GUGU_FONT_OFF=1; NET_TUNE=1; CNSS_DIAG_OFF=1; ANTIFRAUD_BLOCK=1; TELEMETRY_OFF=1; SYS_APPS="com.omarea.vtools"; SCENE_KEEPALIVE=1
 [ -f "$MODDIR/config.conf" ] && . "$MODDIR/config.conf"
 IP=/system/bin/ip
 ts() { date '+%m-%d %H:%M:%S'; }
@@ -47,7 +47,11 @@ ban_scene_vrr() {
 ban_scene_vrr
 if [ "$VRR" = 1 ] && [ ! -f "$MODDIR/.no_override" ]; then
   [ -f "$MODDIR/daemon.pid" ] && kill -TERM -"$(cat "$MODDIR/daemon.pid")" 2>/dev/null
-  setsid /system/bin/sh "$MODDIR/refresh_daemon.sh" >/dev/null 2>&1 &
+  if [ -f "$MODDIR/fab.dex" ]; then
+    setsid /system/bin/sh -c "CLASSPATH='$MODDIR/fab.dex' exec app_process /system/bin VrrDaemon '$MODDIR'" >/dev/null 2>&1 &
+  else
+    setsid /system/bin/sh "$MODDIR/refresh_daemon.sh" >/dev/null 2>&1 &
+  fi
 fi
 
 # ---------- 音量条（尽早做，赶在第一次按音量键之前）----------
@@ -55,10 +59,11 @@ fi
 # 每个改值一次提交、一次生效，不会出现「改了一半」的样子。不等开机完成，overlay 服务一就绪就做。
 #  ① 边距：volume_recyclerview_tablet_margin_to_parent 34dp -> VOLUME_MARGIN_DP（横竖屏都生效）
 #  ② 竖屏上移 N dp 对齐实体音量键：布局里容器固定放在「从上往下 25%」处，比例改不了，所以
-#     容器加高 4N（顶边上移 N）、底部内边距加 4N（音量条长度不变、贴在上方）、「…」按钮偏移上拉 4N，
-#     喇叭图标钉在容器最底部、画在自己框的顶端：把它的框高改成 4N+25dp，图标正好回到音量条底部。
+#     容器加高 4N（顶边上移 N）、文字区 volume_row_text_height 加高 4N（单条模式下 TextView 为 INVISIBLE
+#     仍占位，滑块容器 weight=1 保持原厂 192dp；展开二级菜单后文字默认顶对齐、紧贴滑块正下方不掉底）、
+#     「…」按钮偏移上拉 4N；同时竖屏隐藏会与上移滑块重叠的顶部大喇叭与「系统声音」标题。
 #     只在竖屏（port）生效，横屏不变。
-#     原值：容器 224dp、底部内边距 8dp、按钮偏移 -44dp。
+#     原值：容器 224dp、文字区 32dp、按钮偏移 -44dp。
 FAB() { CLASSPATH="$MODDIR/fab.dex" app_process /system/bin Fab --enable "$@" >/dev/null 2>&1; }
 U=com.android.systemui
 i=0; until service check overlay 2>/dev/null | grep -q ': found' || [ $i -ge 120 ]; do sleep 1; i=$((i+1)); done
@@ -116,7 +121,20 @@ else
 fi
 if [ "${VOLUME_UP_DP:-0}" -gt 0 ] 2>/dev/null; then
   D=$((VOLUME_UP_DP * 4))
-  FAB y700_volport $U port     $U:dimen/volume_vertical_recyclerview_height 5 $(( ((224 + D) << 8) | 1 ))     $U:dimen/oplus_volume_elevation_padding_bottom 5 $(( ((8 + D) << 8) | 1 ))     $U:dimen/oplus_volume_dialog_button_margin_top 5 $(( ((-44 - D) << 8) | 1 ))     $U:dimen/volume_row_icon_height 5 $(( ((D + 25) << 8) | 1 ))
+  FAB y700_volport $U port \
+    $U:dimen/volume_vertical_recyclerview_height 5 $(( ((224 + D) << 8) | 1 )) \
+    $U:dimen/volume_row_text_height 5 $(( ((32 + D) << 8) | 1 )) \
+    $U:dimen/oplus_volume_dialog_button_margin_top 5 $(( ((-44 - D) << 8) | 1 )) \
+    $U:dimen/volume_row_panel_icon_width 5 256 \
+    $U:dimen/volume_row_panel_icon_height 5 256 \
+    $U:string/volume_adjust_for_system 3 ""
+elif [ -f "$MODDIR/SystemUI_vol.apk" ] && grep -q 'SystemUI.apk' /proc/mounts 2>/dev/null; then
+  FAB y700_volport $U - \
+    $U:dimen/volume_row_panel_icon_width 5 256 \
+    $U:dimen/volume_row_panel_icon_height 5 256 \
+    $U:string/volume_adjust_for_system 3 "" \
+    $U:dimen/volume_row_panel_button_width 5 $(( (60 << 8) | 1 )) \
+    $U:dimen/volume_row_panel_button_height 5 $(( (60 << 8) | 1 ))
 else
   cmd overlay disable com.android.shell:y700_volport >/dev/null 2>&1
 fi
@@ -133,8 +151,22 @@ if [ "${VOLUME_MARGIN_DP:-0}" -gt 0 ] 2>/dev/null && ! echo "$OL" | grep -q '\[x
 fi
 if [ "${VOLUME_UP_DP:-0}" -gt 0 ] 2>/dev/null && ! echo "$OL" | grep -q '\[x\] com.android.shell:y700_volport'; then
   D=$((VOLUME_UP_DP * 4))
-  FAB y700_volport $U port $U:dimen/volume_vertical_recyclerview_height 5 $(( ((224 + D) << 8) | 1 )) $U:dimen/oplus_volume_elevation_padding_bottom 5 $(( ((8 + D) << 8) | 1 )) $U:dimen/oplus_volume_dialog_button_margin_top 5 $(( ((-44 - D) << 8) | 1 )) $U:dimen/volume_row_icon_height 5 $(( ((D + 25) << 8) | 1 ))
+  FAB y700_volport $U port \
+    $U:dimen/volume_vertical_recyclerview_height 5 $(( ((224 + D) << 8) | 1 )) \
+    $U:dimen/volume_row_text_height 5 $(( ((32 + D) << 8) | 1 )) \
+    $U:dimen/oplus_volume_dialog_button_margin_top 5 $(( ((-44 - D) << 8) | 1 )) \
+    $U:dimen/volume_row_panel_icon_width 5 256 \
+    $U:dimen/volume_row_panel_icon_height 5 256 \
+    $U:string/volume_adjust_for_system 3 ""
   VOLLOG="$VOLLOG 上移补提交"
+elif [ -f "$MODDIR/SystemUI_vol.apk" ] && grep -q 'SystemUI.apk' /proc/mounts 2>/dev/null && ! echo "$OL" | grep -q '\[x\] com.android.shell:y700_volport'; then
+  FAB y700_volport $U - \
+    $U:dimen/volume_row_panel_icon_width 5 256 \
+    $U:dimen/volume_row_panel_icon_height 5 256 \
+    $U:string/volume_adjust_for_system 3 "" \
+    $U:dimen/volume_row_panel_button_width 5 $(( (60 << 8) | 1 )) \
+    $U:dimen/volume_row_panel_button_height 5 $(( (60 << 8) | 1 ))
+  VOLLOG="$VOLLOG 音量面板补提交"
 fi
 # 本脚本剩下的部分都放小核、低优先级（双 cgroup 组，后续衍生进程直接继承）
 echo $$ > /dev/cpuset/background/cgroup.procs 2>/dev/null
@@ -296,6 +328,18 @@ if [ "${DENSITY:-0}" -gt 0 ] 2>/dev/null; then
   case "$f" in ''|null) ;; *) wm density reset; echo "$(ts) 清掉旧的强制密度 $f，改用出厂密度 $(getprop ro.sf.lcd_density)" >> "$MODDIR/launcher.log" ;; esac
 fi
 
+# ---------- 禁用咕咕 V8.0+ 强制内置字体（防止首次开机把用户选的 OPPO Serif / 默认字体劫持成保时捷体）----------
+if [ "$GUGU_FONT_OFF" = 1 ]; then
+  gf=$(settings get global gugu_builtin_font 2>/dev/null)
+  case "$gf" in
+    ''|null|0) ;;
+    *)
+      settings put global gugu_builtin_font 0 2>/dev/null
+      echo "$(ts) 已关闭咕咕内置字体（原值=$gf -> 0，恢复用户系统字体）" >> "$MODDIR/launcher.log"
+      ;;
+  esac
+fi
+
 # ---------- ② 桌面适配（用系统动态资源覆盖，不改分区）----------
 #  竖屏：图标区左右边距 80 -> 12dp，与 Dock 对齐，页码点下移
 #  横屏：Dock 底边距（手势导航）26 -> 22dp（配合网格上移，最后一行文字到 Dock、Dock 到手势条各约 30 像素）
@@ -344,6 +388,153 @@ if pm path $L >/dev/null 2>&1; then
   echo "$LAULOG $(cmd overlay list $L | grep -E 'y700_(port|land|lau)$' | tr '\n' ' ')" >> "$MODDIR/launcher.log"
 fi
 
+# ---------- ⑧ 反诈采集彻底拦截 + 后台遥测埋点/无用OTA禁用（开机一次性执行，0 常驻开销，设为 0 自动还原）----------
+AF_PKGS="com.coloros.securityguard com.oplus.appdetail com.coloros.remoteguardservice com.coloros.securepay"
+AF_COMPS="com.oplus.safecenter/.accessibility.provider.FraudRiskProvider
+com.coloros.phonemanager/com.oplus.phonemanager.virusdetect.receiver.RealTimeMonitorReceiver
+com.coloros.phonemanager/com.oplus.phonemanager.virusdetect.riskapptips.AppSwitchNotifyReceiver
+com.coloros.phonemanager/com.oplus.phonemanager.virusdetect.service.RemoteAppScanService
+com.coloros.phonemanager/com.oplus.phonemanager.virusdetect.service.RemoteVirusService
+com.coloros.phonemanager/com.oplus.phonemanager.virusdetect.service.AutoTestScanApksService
+com.coloros.phonemanager/com.oplus.phonemanager.virusdetect.provider.AppRiskPackageProvider
+com.coloros.phonemanager/com.oplus.phonemanager.virusdetect.provider.AppRiskProvider
+com.coloros.phonemanager/com.oplus.phonemanager.virusdetect.provider.RiskDataInternalProvider
+com.coloros.phonemanager/com.oplus.phonemanager.virusdetect.provider.RiskDetectDataProvider
+com.coloros.phonemanager/com.oplus.phonemanager.common.provider.FraudDetectRuleFilePipeProvider
+com.coloros.phonemanager/com.oplus.phonemanager.common.provider.VirusContentProvider
+com.coloros.phonemanager/com.oplus.phonemanager.aivoicecalldetect.service.AiVoiceDetectForegroundService
+com.coloros.phonemanager/com.oplus.phonemanager.aivoicecalldetect.trigger.SimCallDetectTriggerService
+com.coloros.phonemanager/com.oplus.phonemanager.aivoicecalldetect.trigger.VoipCallDetectTriggerReceiver
+com.coloros.phonemanager/com.oplus.phonemanager.aivoicecalldetect.receiver.InCallRiskDialogReceiver
+com.coloros.phonemanager/com.oplus.phonemanager.aivoicecalldetect.provider.AiVoiceDetectProvider
+com.coloros.phonemanager/com.oplus.phonemanager.aivoicecalldetect.provider.FeedbackFileLogProvider
+com.coloros.phonemanager/com.oplus.phonemanager.deepfakedetect.service.DeepfakeForegroundService
+com.coloros.phonemanager/com.oplus.drs.rom.sdk.comm.provider.StandaloneTrackProvider
+com.coloros.phonemanager/com.oplus.nearx.track.internal.storage.data.EventContentProvider
+com.coloros.phonemanager/com.oplus.nearx.track.internal.storage.db.app.track.dao.TrackEventProvider
+com.coloros.phonemanager/com.oplus.nearx.track.internal.storage.db.app.balance.dao.BalanceEventProvider
+com.coloros.phonemanager/com.oplus.nearx.track.internal.storage.db.common.dao.TrackCommonProvider"
+TEL_PKGS="com.oplus.framework.network.drs com.oplus.statistics.rom com.oplus.globalcollect com.heytap.openid com.oplus.onetrace com.oplus.olc com.oplus.qualityprotect com.oplus.ota com.oplus.cota com.oplus.sau com.oplus.sauhelper com.oplus.upgradeguide"
+
+apply_pkg_state() {
+  want_off="$1"; pkgs="$2"; cnt=0
+  for p in $pkgs; do
+    pm path "$p" >/dev/null 2>&1 || continue
+    if [ "$want_off" = 1 ]; then
+      if pm list packages -e "$p" 2>/dev/null | grep -qx "package:$p"; then
+        pm disable-user --user 0 "$p" >/dev/null 2>&1 && cnt=$((cnt + 1))
+      fi
+    else
+      if pm list packages -d "$p" 2>/dev/null | grep -qx "package:$p"; then
+        pm enable "$p" >/dev/null 2>&1 && cnt=$((cnt + 1))
+      fi
+    fi
+  done
+  echo "$cnt"
+}
+
+fw_uid_block() {
+  want_off="$1"; pkg="$2"
+  uid=$(pm list packages -U "$pkg" 2>/dev/null | sed -n "s/^package:$pkg uid:\([0-9][0-9]*\).*/\1/p" | head -n 1)
+  [ -n "$uid" ] && [ "$uid" -ge 10000 ] 2>/dev/null || return
+  for ipt in /system/bin/iptables /system/bin/ip6tables; do
+    [ -x "$ipt" ] || continue
+    while $ipt -D OUTPUT -m owner --uid-owner "$uid" -j REJECT 2>/dev/null; do :; done
+    [ "$want_off" = 1 ] && $ipt -I OUTPUT -m owner --uid-owner "$uid" -j REJECT 2>/dev/null
+  done
+}
+
+af_n=$(apply_pkg_state "$ANTIFRAUD_BLOCK" "$AF_PKGS")
+for c in $AF_COMPS; do
+  [ -n "$c" ] || continue
+  if [ "$ANTIFRAUD_BLOCK" = 1 ]; then
+    pm disable "$c" >/dev/null 2>&1
+  else
+    pm enable "$c" >/dev/null 2>&1
+  fi
+done
+for fp in com.coloros.phonemanager com.coloros.securityguard com.oplus.appdetail; do
+  fw_uid_block "$ANTIFRAUD_BLOCK" "$fp"
+done
+[ "$ANTIFRAUD_BLOCK" = 1 ] && am force-stop com.coloros.phonemanager >/dev/null 2>&1
+tel_n=$(apply_pkg_state "$TELEMETRY_OFF" "$TEL_PKGS")
+echo "$(ts) 反诈拦截=$ANTIFRAUD_BLOCK(新禁/恢复包 $af_n + 24个监控组件 + 防火墙断网) 遥测禁用=$TELEMETRY_OFF(新禁/恢复包 $tel_n)" >> "$MODDIR/privacy.log"
+[ -f "$MODDIR/privacy.log" ] && [ "$(wc -l < "$MODDIR/privacy.log")" -gt 200 ] && tail -n 100 "$MODDIR/privacy.log" > "$MODDIR/privacy.tmp" && mv "$MODDIR/privacy.tmp" "$MODDIR/privacy.log"
+
+# ---------- ⑨ 通用应用系统化同步 + 自启/防清理白名单 + Scene 无障碍开机保活 ----------
+if [ -n "$SYS_APPS" ]; then
+  CACHE_DIR="$MODDIR/sys_app_cache"
+  mkdir -p "$CACHE_DIR"
+  for pkg in $SYS_APPS; do
+    apath=$(pm path "$pkg" 2>/dev/null | head -n 1 | sed 's/^package://')
+    if [ -n "$apath" ] && [ -f "$apath" ]; then
+      adir=${apath%/*}
+      dst="$CACHE_DIR/$pkg"
+      need_sync=0
+      if [ ! -f "$dst/base.apk" ]; then
+        need_sync=1
+      else
+        s1=$(stat -c '%s' "$apath" 2>/dev/null); s2=$(stat -c '%s' "$dst/base.apk" 2>/dev/null)
+        [ -n "$s1" ] && [ "$s1" != "$s2" ] && need_sync=1
+      fi
+      if [ "$need_sync" = 1 ]; then
+        mkdir -p "$dst"
+        cp -f "$adir"/*.apk "$dst/" 2>/dev/null
+        chmod 755 "$dst"; chmod 644 "$dst"/*.apk 2>/dev/null
+        chown -R root:root "$dst" 2>/dev/null
+        chcon -R u:object_r:system_file:s0 "$dst" 2>/dev/null
+        echo "$(ts) 已同步本机 APK 到系统化缓存：$pkg（下次重启起生效系统应用身份）" >> "$MODDIR/sysapp.log"
+      fi
+    fi
+  done
+  # 清理已不在 SYS_APPS 名单里的旧缓存
+  for d in "$CACHE_DIR"/*; do
+    [ -d "$d" ] || continue
+    bn=${d##*/}
+    case " $SYS_APPS " in *" $bn "*) ;; *) rm -rf "$d" ;; esac
+  done
+  # ColorOS 开机后会重写自启与防清理白名单，延后 60 秒补写一次
+  ( sleep 60
+    [ -f "$MODDIR/disable" ] && exit 0
+    B=/data/oplus/os/bpm/bpm.xml
+    W=/data/oplus/os/startup/autostart_white_list.txt
+    for pkg in $SYS_APPS; do
+      pm path "$pkg" >/dev/null 2>&1 || continue
+      if [ -f "$B" ] && ! grep -q "att=\"$pkg\"" "$B"; then
+        sed "s|</gs>|<p att=\"$pkg\" /></gs>|" "$B" > "$MODDIR/.bpm.tmp" && cat "$MODDIR/.bpm.tmp" > "$B"
+        rm -f "$MODDIR/.bpm.tmp"
+        echo "$(ts) 补加防清理白名单(bpm)：$pkg" >> "$MODDIR/sysapp.log"
+      fi
+      if [ -f "$W" ] && ! grep -qx "$pkg" "$W"; then
+        echo "$pkg" >> "$W"
+        echo "$(ts) 补加自启白名单：$pkg" >> "$MODDIR/sysapp.log"
+      fi
+    done ) &
+  echo "$!" >> "$MODDIR/bg.pids"
+else
+  rm -rf "$MODDIR/sys_app_cache" 2>/dev/null
+fi
+
+if [ "$SCENE_KEEPALIVE" = 1 ]; then
+  ( PKG=com.omarea.vtools
+    A11Y=$PKG/$PKG.AccessibilitySceneMode
+    w=0; while [ "$(getprop sys.user.0.ce_available)" != "true" ] && [ "$w" -lt 120 ]; do sleep 2; w=$((w + 2)); done
+    [ -f "$MODDIR/disable" ] && exit 0
+    if pm path --user 0 "$PKG" >/dev/null 2>&1; then
+      cur=$(settings --user 0 get secure enabled_accessibility_services 2>/dev/null)
+      case "$cur" in null|''|*'Error'*|*'Exception'*) cur="" ;; esac
+      case ":$cur:" in
+        *":$A11Y:"*|*":$PKG/.AccessibilitySceneMode:"*) ;;
+        *) settings --user 0 put secure enabled_accessibility_services "${cur:+$cur:}$A11Y" 2>/dev/null ;;
+      esac
+      [ "$(settings --user 0 get secure accessibility_enabled 2>/dev/null)" != "1" ] && settings --user 0 put secure accessibility_enabled 1 2>/dev/null
+      am start-foreground-service --user 0 -n "$PKG/.services.BootService" >/dev/null 2>&1
+      am start-foreground-service --user 0 -n "$PKG/.services.KeepAliveService" >/dev/null 2>&1
+      echo "$(ts) Scene 无障碍与开机保活已拉起" >> "$MODDIR/sysapp.log"
+    fi ) &
+  echo "$!" >> "$MODDIR/bg.pids"
+fi
+
 # ---------- 刷新率：开机信息 ----------
 if [ "$VRR" = 1 ]; then
   # 切换到系统高刷档位(3)，消除智能档(0)下桌面/负一屏窗口投出 60Hz 基础帧率导致的偶发闪 60
@@ -352,5 +543,54 @@ if [ "$VRR" = 1 ]; then
   sleep 10
   [ "$SHOW_REFRESH" = 1 ] && service call SurfaceFlinger 1034 i32 1 >/dev/null 2>&1
   echo "$(ts) ColorOS 已加载：$(dumpsys oplus_vrr_service 2>/dev/null | grep -oE 'TouchIdleBean\{mEnable=[a-z]+' | head -1) 档位=$(settings get secure oplus_customize_screen_refresh_rate)" >> "$MODDIR/vrr.log"
+fi
+
+# ---------- 音量条 SystemUI.apk 延迟全隐藏（等 SystemUI 自身加载完毕后再对所有第三方 App / GMS 隐藏，不破坏音量条）----------
+if [ "$HIDE_MOUNTS" = 1 ] && [ "$VOLUME_RIGHT" = 1 ]; then
+  ( SYSUI_MNT=/system_ext/priv-app/SystemUI/SystemUI.apk
+    HLOG="$MODDIR/hide.log"
+    w=0; spid=""
+    while [ "$w" -lt 60 ]; do
+      spid=$(pidof com.android.systemui 2>/dev/null | awk '{print $1}')
+      if [ -n "$spid" ] && grep -q 'SystemUI.apk' "/proc/$spid/maps" 2>/dev/null; then
+        break
+      fi
+      sleep 2; w=$((w + 2))
+    done
+    [ -f "$MODDIR/disable" ] && exit 0
+    if grep -q "$SYSUI_MNT" /proc/mounts 2>/dev/null; then
+      if [ -x /data/adb/ksud ] && /data/adb/ksud kernel umount --help >/dev/null 2>&1; then
+        /data/adb/ksud kernel umount add -f 2 "$SYSUI_MNT" >/dev/null 2>&1
+        /data/adb/ksud kernel notify-module-mounted >/dev/null 2>&1
+        echo "$(ts) SystemUI(pid=${spid:-none})已加载完成，已将 $SYSUI_MNT 加入内核隐藏列表（后续启动应用全不可见，音量条不受影响）" >> "$HLOG"
+      fi
+      NS=""
+      if command -v nsenter >/dev/null 2>&1; then
+        NS=nsenter
+      elif [ -x /data/adb/ksu/bin/busybox ]; then
+        NS="/data/adb/ksu/bin/busybox nsenter"
+      elif [ -x /data/adb/ap/bin/busybox ]; then
+        NS="/data/adb/ap/bin/busybox nsenter"
+      elif [ -x /data/adb/magisk/busybox ]; then
+        NS="/data/adb/magisk/busybox nsenter"
+      fi
+      if [ -n "$NS" ]; then
+        cleaned=0
+        GAMES_MNT=/my_stock/priv-app/OplusGames/OplusGames.apk
+        for proc in com.google.android.gms com.google.android.gms.unstable com.android.vending; do
+          for p in $(pidof "$proc" 2>/dev/null); do
+            [ -n "$p" ] && [ "$p" != "$spid" ] || continue
+            if grep -q "$SYSUI_MNT.*master:" "/proc/$p/mountinfo" 2>/dev/null; then
+              $NS -t "$p" -m -- umount -l "$SYSUI_MNT" 2>/dev/null && cleaned=$((cleaned + 1))
+            fi
+            if grep -q "$GAMES_MNT.*master:" "/proc/$p/mountinfo" 2>/dev/null; then
+              $NS -t "$p" -m -- umount -l "$GAMES_MNT" 2>/dev/null
+            fi
+          done
+        done
+        echo "$(ts) 已私密清理已启动 GMS/Play 进程中的 SystemUI/OplusGames 挂载：$cleaned 个进程" >> "$HLOG"
+      fi
+    fi ) &
+  echo "$!" >> "$MODDIR/bg.pids"
 fi
 wait

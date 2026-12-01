@@ -6,6 +6,7 @@
 //   例：Fab y700_vol com.android.systemui - com.android.systemui:dimen/xxx 5 0x1001
 //   配置写 port / land 表示只在竖屏 / 横屏生效，写 - 表示都生效
 // 类型：5 = 尺寸（值 = (数值<<8)|单位，单位 1 = dp），16 = 整数，28 = 颜色
+//       3 = 字符串（值直接传文本，空串传 ""）
 // 加 --enable 作为第一个参数：提交后顺便启用
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -36,11 +37,16 @@ public class Fab {
         Constructor<?> c = fb.getConstructor(String.class, String.class, String.class);
         Object b = c.newInstance("com.android.shell", name, target);
         Method set4 = null;
+        Method setStr4 = null;
         for (Method m : fb.getMethods()) {
             Class<?>[] p = m.getParameterTypes();
             if (m.getName().equals("setResourceValue") && p.length == 4
                     && p[0] == String.class && p[1] == int.class && p[2] == int.class && p[3] == String.class) {
                 set4 = m;
+            }
+            if (m.getName().equals("setResourceValue") && p.length == 4
+                    && p[0] == String.class && p[1] == int.class && p[2] == String.class && p[3] == String.class) {
+                setStr4 = m;
             }
         }
         // 系统接口只放行整数/颜色类型（16~31）：先当整数加进去，build 之后再把记录里的类型改回真正的类型
@@ -49,6 +55,12 @@ public class Fab {
         for (int i = 3; i < a.size(); i += 3) {
             String res = a.get(i);
             int type = Integer.decode(a.get(i + 1));
+            if (type == 3) {
+                String sval = a.get(i + 2);
+                if (setStr4 != null) setStr4.invoke(b, res, 3, sval, config);
+                else fb.getMethod("setResourceValue", String.class, int.class, String.class).invoke(b, res, 3, sval);
+                continue;
+            }
             int value = (int) Long.decode(a.get(i + 2)).longValue();
             boolean patch = type < 16 || type > 31;
             int t0 = patch ? 16 : type;
